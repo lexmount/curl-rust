@@ -704,6 +704,25 @@ fn cookie() {
     t!(h.perform());
 }
 
+#[cfg(feature = "windows-unicode")]
+#[test]
+fn unicode_cookie_file() {
+    #[cfg(windows)]
+    {
+        assert!(curl_sys::vendored());
+        assert!(Version::get().feature_unicode());
+    }
+
+    let mut h = handle();
+    t!(h.cookie_file("tests/cookies-中文.txt"));
+    t!(h.cookie_list("RELOAD"));
+    let cookies = t!(h.cookies());
+    assert_eq!(
+        cookies.iter().next(),
+        Some(&b"example.com\tFALSE\t/\tFALSE\t0\tname\tvalue"[..])
+    );
+}
+
 #[test]
 fn url_encoding() {
     let mut h = handle();

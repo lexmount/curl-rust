@@ -15,6 +15,7 @@ fn main() {
     );
     let target = env::var("TARGET").unwrap();
     let windows = target.contains("windows");
+    let windows_unicode = windows && cfg!(feature = "windows-unicode");
 
     if cfg!(feature = "mesalink") {
         println!("cargo:warning=MesaLink support has been removed as of curl 7.82.0, will use default TLS backend instead.");
@@ -27,8 +28,8 @@ fn main() {
         return println!("cargo:rustc-flags=-l curl");
     }
 
-    // If the static-curl feature is disabled, probe for a system-wide libcurl.
-    if !cfg!(feature = "static-curl") {
+    // Probe for a system libcurl unless the requested features require a bundled build.
+    if !cfg!(feature = "static-curl") && !windows_unicode {
         // OSX ships libcurl by default, so we just use that version
         // so long as it has the right features enabled.
         if target.contains("apple") && (!cfg!(feature = "http2") || curl_config_reports_http2()) {
@@ -367,6 +368,10 @@ fn main() {
 
     // Configure platform-specific details.
     if windows {
+        if windows_unicode {
+            cfg.define("UNICODE", None).define("_UNICODE", None);
+        }
+
         cfg.define("WIN32", None)
             .define("USE_THREADS_WIN32", None)
             .define("HAVE_IOCTLSOCKET_FIONBIO", None)
