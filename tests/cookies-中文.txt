@@ -1,0 +1,2 @@
+# Netscape HTTP Cookie File
+example.com	FALSE	/	FALSE	0	name	value
