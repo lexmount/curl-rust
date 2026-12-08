@@ -34,6 +34,12 @@ then
 fi
 # Then with all extra protocols enabled.
 cargo test --target $TARGET --no-run --features static-curl,protocol-ftp,ntlm $features
+
+case "$TARGET" in
+    *-windows-*)
+        cargo test --target "$TARGET" --features windows-unicode ${NO_RUN:+--no-run}
+        ;;
+esac
 if [ -z "$NO_RUN" ]; then
     cargo test --target $TARGET $features
     cargo test --target $TARGET --features static-curl $features
