@@ -173,7 +173,7 @@ fn main() {
         .file("curl/lib/cf-https-connect.c")
         .file("curl/lib/cf-ip-happy.c")
         .file("curl/lib/cf-recvbuf.c")
-        .file("curl/lib/cf-setup.c")
+        .file(connection_setup_source(&dst))
         .file("curl/lib/cf-socket.c")
         .file("curl/lib/cfilters.c")
         .file("curl/lib/conncache.c")
@@ -655,6 +655,40 @@ fn doh_source(dst: &Path) -> PathBuf {
     fs::write(
         &path,
         contents.replacen(anchor, &format!("{anchor}\n{direct}"), 1),
+    )
+    .unwrap();
+    path
+}
+
+fn connection_setup_source(dst: &Path) -> PathBuf {
+    let source = PathBuf::from("curl/lib/cf-setup.c");
+    if !cfg!(feature = "aws-lc-ech") || !cfg!(feature = "websocket") {
+        return source;
+    }
+
+    // WSS bypasses the HTTPS/ALPN filter. Waiting until TLS inserts
+    // its filter can miss the DNS phase entirely on a fast connection.
+    // Start the HTTPS query alongside A/AAAA, as cf_hc_add does for HTTPS.
+    let contents = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
+    let anchor = "  Curl_conn_cf_add(data, conn, sockindex, cf);";
+    let query = r#"#if defined(USE_HTTPSRR) && defined(USE_ECH)
+  if(conn->scheme->protocol == CURLPROTO_WSS &&
+     Curl_conn_get_first_peer(conn, sockindex) == conn->origin &&
+     Curl_ssl_need_httpsrr(cf))
+    result = Curl_conn_dns_add_https_resolve(data, conn, sockindex, conn->origin);
+#endif"#;
+    assert_eq!(contents.matches(anchor).count(), 1, "recheck WSS DNS setup");
+    let path = dst.join("cf-setup.c");
+    let include = "#include \"vtls/vtls.h\"";
+    assert_eq!(contents.matches(include).count(), 1, "recheck WSS includes");
+    let contents = contents.replacen(
+        include,
+        &format!("{include}\n#include \"vdns/cf-dns.h\""),
+        1,
+    );
+    fs::write(
+        &path,
+        contents.replacen(anchor, &format!("{anchor}\n{query}"), 1),
     )
     .unwrap();
     path
