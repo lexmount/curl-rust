@@ -279,7 +279,7 @@ fn main() {
         .file("curl/lib/uint-bset.c")
         .file("curl/lib/uint-spbset.c")
         .file("curl/lib/uint-table.c")
-        .file("curl/lib/url.c")
+        .file(url_source(&dst))
         .file("curl/lib/urlapi.c")
         .file("curl/lib/vauth/digest.c")
         .file("curl/lib/vauth/vauth.c")
@@ -634,6 +634,39 @@ fn try_pkg_config() -> bool {
         println!("cargo:include={}", path.display());
     }
     true
+}
+
+fn url_source(dst: &Path) -> PathBuf {
+    let source = PathBuf::from("curl/lib/url.c");
+    if !cfg!(feature = "direct-doh") {
+        return source;
+    }
+
+    // Both PIPEWAIT and the per-host limit use the destination bundle. A
+    // resolver sharing the origin's host and port must never queue behind
+    // the connection waiting for its answer. Keep pooling between probes.
+    let contents = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
+    let include = "#include \"url.h\"";
+    let anchor = "  Curl_strntolower(conn->destination, conn->destination,";
+    let partition = r#"#ifndef CURL_DISABLE_DOH
+  if(data->state.internal && Curl_meta_get(data, CURL_EZM_DOH_PROBE)) {
+    char *key = curl_maprintf("doh/%s", conn->destination);
+    if(!key)
+      return CURLE_OUT_OF_MEMORY;
+    curlx_free(conn->destination);
+    conn->destination = key;
+  }
+#endif"#;
+    assert_eq!(contents.matches(include).count(), 1, "recheck URL includes");
+    assert_eq!(contents.matches(anchor).count(), 1, "recheck DoH pool key");
+    let contents = contents.replacen(include, &format!("{include}\n#include \"vdns/doh.h\""), 1);
+    let path = dst.join("url.c");
+    fs::write(
+        &path,
+        contents.replacen(anchor, &format!("{partition}\n{anchor}"), 1),
+    )
+    .unwrap();
+    path
 }
 
 fn doh_source(dst: &Path) -> PathBuf {

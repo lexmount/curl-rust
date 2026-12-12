@@ -14,7 +14,9 @@ on the `moli` branch. Moli-specific changes should be based on that branch.
 ## DNS over HTTPS and Encrypted Client Hello
 
 With `direct-doh`, setting `proxy("")` disables environment proxy discovery
-for internal DoH requests as well as the original transfer.
+for internal DoH requests as well as the original transfer. DoH requests
+share a separate connection pool key per resolver, so an origin that is
+also its own resolver cannot block its DNS requests at the per-host limit.
 
 The `aws-lc-ech` feature enables the bundled libcurl HTTPS resource record
 parser and AWS-LC ECH on Unix. Set `doh_url(Some("https://resolver.example/dns-query"))`
