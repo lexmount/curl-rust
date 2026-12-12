@@ -25,6 +25,36 @@ fn handle() -> Easy {
     e
 }
 
+#[cfg(all(unix, feature = "aws-lc-ech", not(feature = "rustls")))]
+#[test]
+fn aws_lc_ech_options() {
+    let mut easy = handle();
+    t!(easy.doh_url(Some("https://resolver.example/dns-query")));
+    for mode in ["true", "hard", "false"] {
+        t!(easy.ech(mode));
+    }
+    assert!(easy.ech("invalid").is_err());
+}
+
+#[cfg(all(unix, feature = "aws-lc-ech", not(feature = "rustls")))]
+#[test]
+fn hard_ech_never_writes_a_plain_hello_for_an_unsupported_config() {
+    let server = t!(std::net::TcpListener::bind("127.0.0.1:0"));
+    let port = t!(server.local_addr()).port();
+    let mut easy = handle();
+    t!(easy.proxy(""));
+    t!(easy.url(&format!("https://localhost:{port}/")));
+    // Well-formed list containing only an unknown ECHConfig version (0xdead).
+    t!(easy.ech("hard"));
+    t!(easy.ech("ecl:AAXerQABAQ=="));
+    let err = easy.perform().unwrap_err();
+    assert!(err.is_ssl_connect_error(), "{:?}", err);
+    t!(server.set_nonblocking(true));
+    let (mut client, _) = t!(server.accept());
+    t!(client.set_read_timeout(Some(Duration::from_secs(2))));
+    assert_eq!(t!(client.read(&mut [0])), 0);
+}
+
 fn sink(data: &[u8]) -> Result<usize, WriteError> {
     Ok(data.len())
 }

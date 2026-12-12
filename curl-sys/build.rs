@@ -287,7 +287,7 @@ fn main() {
         .file("curl/lib/vdns/asyn-thrdd.c")
         .file("curl/lib/vdns/cf-dns.c")
         .file("curl/lib/vdns/dnscache.c")
-        .file("curl/lib/vdns/doh.c")
+        .file(doh_source(&dst))
         .file("curl/lib/vdns/hostip.c")
         .file("curl/lib/vdns/hostip6.c")
         .file("curl/lib/version.c")
@@ -400,8 +400,16 @@ fn main() {
                 .file("curl/lib/vtls/schannel_verify.c")
                 .file("curl/lib/vtls/x509asn1.c");
         } else {
-            cfg.define("USE_OPENSSL", None)
-                .file("curl/lib/vtls/openssl.c");
+            cfg.define("USE_OPENSSL", None).file(openssl_source(&dst));
+
+            // libcurl obtains HTTPS records through DoH with the threaded
+            // resolver. AWS-LC provides the BoringSSL ECH client API.
+            if cfg!(feature = "aws-lc-ech") {
+                cfg.define("USE_HTTPSRR", None)
+                    .define("USE_ECH", None)
+                    .define("HAVE_SSL_SET1_ECH_CONFIG_LIST", None)
+                    .file("curl/lib/vdns/httpsrr.c");
+            }
 
             if target.contains("-apple-") && cfg!(feature = "apple-sectrust") {
                 cfg.define("USE_APPLE_SECTRUST", None)
@@ -626,6 +634,63 @@ fn try_pkg_config() -> bool {
         println!("cargo:include={}", path.display());
     }
     true
+}
+
+fn doh_source(dst: &Path) -> PathBuf {
+    let source = PathBuf::from("curl/lib/vdns/doh.c");
+    if !cfg!(feature = "direct-doh") {
+        return source;
+    }
+
+    // A DoH sub-transfer has its own easy handle. Preserve an explicit
+    // opt-out of proxy discovery without forwarding any proxy credentials.
+    let contents = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
+    let anchor = "  ERROR_CHECK_SETOPT(CURLOPT_URL, url);";
+    let direct = r#"#ifndef CURL_DISABLE_PROXY
+  if(CURL_EASY_STR(data, STRING_PROXY) && !*CURL_EASY_STR(data, STRING_PROXY))
+    ERROR_CHECK_SETOPT(CURLOPT_PROXY, "");
+#endif"#;
+    assert_eq!(contents.matches(anchor).count(), 1, "recheck direct DoH");
+    let path = dst.join("doh.c");
+    fs::write(
+        &path,
+        contents.replacen(anchor, &format!("{anchor}\n{direct}"), 1),
+    )
+    .unwrap();
+    path
+}
+
+fn openssl_source(dst: &Path) -> PathBuf {
+    let source = PathBuf::from("curl/lib/vtls/openssl.c");
+    if !cfg!(feature = "aws-lc-ech") {
+        return source;
+    }
+
+    // Keep the AWS-LC hard-mode checks local to this translation unit.
+    // Fail on a changed handshake path when updating the bundled libcurl.
+    println!("cargo:rerun-if-changed=aws_lc_ech.c");
+    let mut contents = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
+    for (anchor, insert) in [
+        ("static CURLcode ossl_init_ech(", include_str!("aws_lc_ech.c")),
+        (
+            "      infof(data, \"ECH: requested but no ECHConfig available\");",
+            "      if(conn_config->ech == CURLECH_HARD)\n        failf(data, \"ECH: no ECH configuration in the HTTPS record\");",
+        ),
+        (
+            "  if(connssl->alpn && (connssl->state != ssl_connection_deferred)) {",
+            "  if(Curl_ssl_cf_get_filter_config(cf)->ech == CURLECH_HARD)\n    require_ech_offer(octx->ssl, cf, data);\n",
+        ),
+        (
+            "    Curl_ossl_report_handshake(data, octx);",
+            "    if(Curl_ssl_cf_get_filter_config(cf)->ech == CURLECH_HARD &&\n       !SSL_ech_accepted(octx->ssl)) {\n      failf(data, \"ECH: server did not accept ECH\");\n      return CURLE_SSL_CONNECT_ERROR;\n    }\n",
+        ),
+    ] {
+        assert_eq!(contents.matches(anchor).count(), 1, "recheck AWS-LC ECH guard");
+        contents = contents.replacen(anchor, &format!("{insert}\n{anchor}"), 1);
+    }
+    let path = dst.join("openssl.c");
+    fs::write(&path, contents).unwrap();
+    path
 }
 
 fn websocket_source(dst: &Path) -> PathBuf {

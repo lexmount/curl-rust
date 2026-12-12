@@ -1166,6 +1166,16 @@ impl<H> Easy2<H> {
         self.setopt_long(curl_sys::CURLOPT_DNS_CACHE_TIMEOUT, dur.as_secs() as c_long)
     }
 
+    /// Configure TLS Encrypted Client Hello (CURLOPT_ECH, libcurl 8.8+).
+    ///
+    /// Use `"true"` for opportunistic ECH, `"hard"` to require ECH or
+    /// `"false"` to disable it. DNS discovery needs HTTPS records, for
+    /// example from [`Easy2::doh_url`]. Requires an ECH-capable TLS backend.
+    pub fn ech(&mut self, value: &str) -> Result<(), Error> {
+        let value = CString::new(value)?;
+        self.setopt_str(curl_sys::CURLOPT_ECH, &value)
+    }
+
     /// Provide the DNS-over-HTTPS URL.
     ///
     /// The parameter must be URL-encoded in the following format:

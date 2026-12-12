@@ -701,6 +701,11 @@ impl Easy {
         self.inner.dns_cache_timeout(dur)
     }
 
+    /// Same as [`Easy2::ech`](struct.Easy2.html#method.ech)
+    pub fn ech(&mut self, value: &str) -> Result<(), Error> {
+        self.inner.ech(value)
+    }
+
     /// Same as [`Easy2::doh_url`](struct.Easy2.html#method.doh_url)
     pub fn doh_url(&mut self, url: Option<&str>) -> Result<(), Error> {
         self.inner.doh_url(url)

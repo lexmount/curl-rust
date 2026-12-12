@@ -11,6 +11,18 @@ on the `moli` branch. Moli-specific changes should be based on that branch.
 ![Maintenance](https://img.shields.io/badge/maintenance-passively--maintained-brightgreen.svg)
 [![Build](https://github.com/lexmount/curl-rust/actions/workflows/websocket.yml/badge.svg?branch=moli)](https://github.com/lexmount/curl-rust/actions/workflows/websocket.yml)
 
+## DNS over HTTPS and Encrypted Client Hello
+
+With `direct-doh`, setting `proxy("")` disables environment proxy discovery
+for internal DoH requests as well as the original transfer.
+
+The `aws-lc-ech` feature enables the bundled libcurl HTTPS resource record
+parser and AWS-LC ECH on Unix. Set `doh_url(Some("https://resolver.example/dns-query"))`
+to obtain DNS answers over HTTPS. On HTTPS transfers, `ech("true")` tries ECH
+when available and `ech("hard")` requires it. Hard mode checks that AWS-LC
+produced a ClientHelloInner before any handshake bytes are sent and that
+the server accepted ECH. The default TLS options are unchanged.
+
 ## WebSocket clients
 
 Enable the `websocket` feature for native frame I/O. `static-curl` builds the

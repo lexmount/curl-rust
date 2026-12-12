@@ -79,6 +79,9 @@ fn main() {
 
     // Version symbols are extracted from https://curl.se/libcurl/c/symbols-in-versions.html
     cfg.skip_const(move |s| {
+        if version < (8, 8) && s == "CURLOPT_ECH" {
+            return true;
+        }
         if version < (7, 80)
             && matches!(
                 s,
