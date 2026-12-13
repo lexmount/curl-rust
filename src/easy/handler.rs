@@ -1169,8 +1169,8 @@ impl<H> Easy2<H> {
     /// Configure TLS Encrypted Client Hello (CURLOPT_ECH, libcurl 8.8+).
     ///
     /// Use `"true"` for opportunistic ECH, `"hard"` to require ECH or
-    /// `"false"` to disable it. DNS discovery needs HTTPS records, for
-    /// example from [`Easy2::doh_url`]. Requires an ECH-capable TLS backend.
+    /// `"false"` to disable it. Supply an external ECHConfigList with a
+    /// subsequent `"ecl:<base64>"` call. Requires an ECH-capable TLS backend.
     pub fn ech(&mut self, value: &str) -> Result<(), Error> {
         let value = CString::new(value)?;
         self.setopt_str(curl_sys::CURLOPT_ECH, &value)

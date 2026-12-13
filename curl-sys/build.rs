@@ -173,7 +173,7 @@ fn main() {
         .file("curl/lib/cf-https-connect.c")
         .file("curl/lib/cf-ip-happy.c")
         .file("curl/lib/cf-recvbuf.c")
-        .file(connection_setup_source(&dst))
+        .file("curl/lib/cf-setup.c")
         .file("curl/lib/cf-socket.c")
         .file("curl/lib/cfilters.c")
         .file("curl/lib/conncache.c")
@@ -279,7 +279,7 @@ fn main() {
         .file("curl/lib/uint-bset.c")
         .file("curl/lib/uint-spbset.c")
         .file("curl/lib/uint-table.c")
-        .file(url_source(&dst))
+        .file("curl/lib/url.c")
         .file("curl/lib/urlapi.c")
         .file("curl/lib/vauth/digest.c")
         .file("curl/lib/vauth/vauth.c")
@@ -287,7 +287,7 @@ fn main() {
         .file("curl/lib/vdns/asyn-thrdd.c")
         .file("curl/lib/vdns/cf-dns.c")
         .file("curl/lib/vdns/dnscache.c")
-        .file(doh_source(&dst))
+        .file("curl/lib/vdns/doh.c")
         .file("curl/lib/vdns/hostip.c")
         .file("curl/lib/vdns/hostip6.c")
         .file("curl/lib/version.c")
@@ -402,8 +402,8 @@ fn main() {
         } else {
             cfg.define("USE_OPENSSL", None).file(openssl_source(&dst));
 
-            // libcurl obtains HTTPS records through DoH with the threaded
-            // resolver. AWS-LC provides the BoringSSL ECH client API.
+            // libcurl builds ECH with HTTPS RR support even when callers
+            // supply their own ECHConfigList via CURLOPT_ECH.
             if cfg!(feature = "aws-lc-ech") {
                 cfg.define("USE_HTTPSRR", None)
                     .define("USE_ECH", None)
@@ -634,97 +634,6 @@ fn try_pkg_config() -> bool {
         println!("cargo:include={}", path.display());
     }
     true
-}
-
-fn url_source(dst: &Path) -> PathBuf {
-    let source = PathBuf::from("curl/lib/url.c");
-    if !cfg!(feature = "direct-doh") {
-        return source;
-    }
-
-    // Both PIPEWAIT and the per-host limit use the destination bundle. A
-    // resolver sharing the origin's host and port must never queue behind
-    // the connection waiting for its answer. Keep pooling between probes.
-    let contents = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
-    let include = "#include \"url.h\"";
-    let anchor = "  Curl_strntolower(conn->destination, conn->destination,";
-    let partition = r#"#ifndef CURL_DISABLE_DOH
-  if(data->state.internal && Curl_meta_get(data, CURL_EZM_DOH_PROBE)) {
-    char *key = curl_maprintf("doh/%s", conn->destination);
-    if(!key)
-      return CURLE_OUT_OF_MEMORY;
-    curlx_free(conn->destination);
-    conn->destination = key;
-  }
-#endif"#;
-    assert_eq!(contents.matches(include).count(), 1, "recheck URL includes");
-    assert_eq!(contents.matches(anchor).count(), 1, "recheck DoH pool key");
-    let contents = contents.replacen(include, &format!("{include}\n#include \"vdns/doh.h\""), 1);
-    let path = dst.join("url.c");
-    fs::write(
-        &path,
-        contents.replacen(anchor, &format!("{partition}\n{anchor}"), 1),
-    )
-    .unwrap();
-    path
-}
-
-fn doh_source(dst: &Path) -> PathBuf {
-    let source = PathBuf::from("curl/lib/vdns/doh.c");
-    if !cfg!(feature = "direct-doh") {
-        return source;
-    }
-
-    // A DoH sub-transfer has its own easy handle. Preserve an explicit
-    // opt-out of proxy discovery without forwarding any proxy credentials.
-    let contents = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
-    let anchor = "  ERROR_CHECK_SETOPT(CURLOPT_URL, url);";
-    let direct = r#"#ifndef CURL_DISABLE_PROXY
-  if(CURL_EASY_STR(data, STRING_PROXY) && !*CURL_EASY_STR(data, STRING_PROXY))
-    ERROR_CHECK_SETOPT(CURLOPT_PROXY, "");
-#endif"#;
-    assert_eq!(contents.matches(anchor).count(), 1, "recheck direct DoH");
-    let path = dst.join("doh.c");
-    fs::write(
-        &path,
-        contents.replacen(anchor, &format!("{anchor}\n{direct}"), 1),
-    )
-    .unwrap();
-    path
-}
-
-fn connection_setup_source(dst: &Path) -> PathBuf {
-    let source = PathBuf::from("curl/lib/cf-setup.c");
-    if !cfg!(feature = "aws-lc-ech") || !cfg!(feature = "websocket") {
-        return source;
-    }
-
-    // WSS bypasses the HTTPS/ALPN filter. Waiting until TLS inserts
-    // its filter can miss the DNS phase entirely on a fast connection.
-    // Start the HTTPS query alongside A/AAAA, as cf_hc_add does for HTTPS.
-    let contents = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
-    let anchor = "  Curl_conn_cf_add(data, conn, sockindex, cf);";
-    let query = r#"#if defined(USE_HTTPSRR) && defined(USE_ECH)
-  if(conn->scheme->protocol == CURLPROTO_WSS &&
-     Curl_conn_get_first_peer(conn, sockindex) == conn->origin &&
-     Curl_ssl_need_httpsrr(cf))
-    result = Curl_conn_dns_add_https_resolve(data, conn, sockindex, conn->origin);
-#endif"#;
-    assert_eq!(contents.matches(anchor).count(), 1, "recheck WSS DNS setup");
-    let path = dst.join("cf-setup.c");
-    let include = "#include \"vtls/vtls.h\"";
-    assert_eq!(contents.matches(include).count(), 1, "recheck WSS includes");
-    let contents = contents.replacen(
-        include,
-        &format!("{include}\n#include \"vdns/cf-dns.h\""),
-        1,
-    );
-    fs::write(
-        &path,
-        contents.replacen(anchor, &format!("{anchor}\n{query}"), 1),
-    )
-    .unwrap();
-    path
 }
 
 fn openssl_source(dst: &Path) -> PathBuf {
