@@ -354,6 +354,49 @@ fn pollfds() {
     }
 }
 
+#[cfg(all(feature = "static-curl", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn readable_socket_above_select_limit() {
+    use curl::multi::WaitFd;
+    use std::io::Write;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    use std::os::unix::net::UnixStream;
+
+    let (reader, mut writer) = t!(UnixStream::pair());
+    // Duplicate just one socket beyond the range representable by fd_set.
+    let fd = unsafe {
+        libc::fcntl(
+            reader.as_raw_fd(),
+            libc::F_DUPFD_CLOEXEC,
+            libc::FD_SETSIZE as libc::c_int,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EINVAL) {
+            // The process's open file limit is too low for this test.
+            return;
+        }
+        panic!("failed to duplicate socket: {}", err);
+    }
+    // fcntl returned a new descriptor owned by this test.
+    let high = unsafe { UnixStream::from_raw_fd(fd) };
+    t!(writer.write_all(b"x"));
+
+    let mut fds = [WaitFd::new()];
+    fds[0].set_fd(high.as_raw_fd());
+    fds[0].poll_on_read(true);
+    let multi = Multi::new();
+    let timeout = Duration::from_secs(1);
+    #[cfg(feature = "poll_7_68_0")]
+    {
+        assert_eq!(t!(multi.poll(&mut fds, timeout)), 1);
+        assert!(fds[0].received_read());
+    }
+    assert_eq!(t!(multi.wait(&mut fds, timeout)), 1);
+    assert!(fds[0].received_read());
+}
+
 #[test]
 fn drop_easy_handle_before_multi() -> Result<(), Box<dyn Error>> {
     // Set up basically any request.

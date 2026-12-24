@@ -454,6 +454,8 @@ fn main() {
             .define("HAVE_NETINET_IN_H", None)
             .define("HAVE_NETINET_TCP_H", None)
             .define("HAVE_POLL_H", None)
+            // Without HAVE_POLL, Curl_poll uses select and rejects fds >= FD_SETSIZE.
+            .define("HAVE_POLL", None)
             .define("HAVE_FCNTL_O_NONBLOCK", None)
             .define("HAVE_SYS_SELECT_H", None)
             .define("HAVE_SYS_STAT_H", None)
@@ -491,11 +493,7 @@ fn main() {
                 .define("HAVE_BUILTIN_AVAILABLE", None);
         } else {
             cfg.define("HAVE_CLOCK_GETTIME_MONOTONIC", None)
-                .define("HAVE_GETTIMEOFDAY", None)
-                // poll() on various versions of macOS are janky, so only use it
-                // on non-macOS unix-likes. This matches the official default
-                // build configuration as well.
-                .define("HAVE_POLL_FINE", None);
+                .define("HAVE_GETTIMEOFDAY", None);
         }
 
         if cfg!(feature = "spnego") {
