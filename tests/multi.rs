@@ -20,6 +20,43 @@ macro_rules! t {
 use crate::server::Server;
 mod server;
 
+#[cfg(all(feature = "static-curl", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn try_new_recovers_after_descriptor_exhaustion() {
+    use std::fs::File;
+    use std::process::Command;
+
+    const CHILD: &str = "CURL_RUST_TEST_MULTI_NOFILE";
+    if std::env::var_os(CHILD).is_none() {
+        // Only exhaust descriptors in the child, even under parallel cargo test.
+        let output = t!(Command::new("sh")
+            .args(["-c", "ulimit -n 64 && exec \"$@\"", "curl-multi"])
+            .arg(t!(std::env::current_exe()))
+            .args(["--exact", "try_new_recovers_after_descriptor_exhaustion"])
+            .env(CHILD, "1")
+            .output());
+        assert!(output.status.success(), "{:?}", output);
+        return;
+    }
+
+    let existing = Multi::try_new().expect("create initial multi handle");
+    let mut files = Vec::new();
+    loop {
+        match File::open("/dev/null") {
+            Ok(file) => files.push(file),
+            Err(err) => {
+                assert_eq!(err.raw_os_error(), Some(libc::EMFILE));
+                break;
+            }
+        }
+        assert!(files.len() < 64);
+    }
+    assert!(Multi::try_new().is_none());
+    drop(files);
+    assert!(Multi::try_new().is_some());
+    assert_eq!(t!(existing.perform()), 0);
+}
+
 #[test]
 fn callback_panic_is_rethrown_and_does_not_poison_later_transfers() {
     use curl::easy::{Easy2, Handler};
