@@ -134,19 +134,27 @@ unsafe impl Sync for MultiWaker {}
 impl Multi {
     /// Creates a new multi session through which multiple HTTP transfers can be
     /// initiated.
+    ///
+    /// Panics if libcurl cannot create the handle. Use [Multi::try_new] to
+    /// handle this failure.
     pub fn new() -> Multi {
-        unsafe {
-            crate::init();
-            let ptr = curl_sys::curl_multi_init();
-            assert!(!ptr.is_null());
-            Multi {
-                inner: Rc::new(MultiInner {
-                    raw: Arc::new(RawMulti { handle: ptr }),
-                    socket_function: RefCell::new(Box::new(|_, _, _| ())),
-                    timer_function: RefCell::new(Box::new(|_| true)),
+        Self::try_new().expect("curl_multi_init failed")
+    }
+
+    /// Tries to create a multi session, returning `None` if libcurl cannot
+    /// allocate the handle or its resources, such as wakeup sockets.
+    pub fn try_new() -> Option<Multi> {
+        crate::init();
+        let handle = ptr::NonNull::new(unsafe { curl_sys::curl_multi_init() })?;
+        Some(Multi {
+            inner: Rc::new(MultiInner {
+                raw: Arc::new(RawMulti {
+                    handle: handle.as_ptr(),
                 }),
-            }
-        }
+                socket_function: RefCell::new(Box::new(|_, _, _| ())),
+                timer_function: RefCell::new(Box::new(|_| true)),
+            }),
+        })
     }
 
     /// Set the callback informed about what to wait for
